@@ -27,6 +27,7 @@ htmlcov/
 .env.*
 !.env.example
 compose.local.yaml
+compose.test.yaml
 
 # IDE
 .vscode/

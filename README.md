@@ -4,6 +4,13 @@ HCSS analyses how shift work affects sleep, per worker, and uses those estimates
 
 The project runs on a fully synthetic workforce. It is a portfolio project covering the full path from data generation and a tested API to a personalised sleep model and an optimised roster.
 
+**Live API:** [interactive documentation](https://hcss-api.blackgrass-e958cac1.westeurope.azurecontainerapps.io/docs), deployed on Azure Container Apps. The roster comparison endpoints do not use the database. Endpoints that query the database may be offline to limit cloud costs.
+
+**Key results**
+- The optimised roster has a 28.6 % lower objective than the historical roster, with 13 % less total sleep loss (synthetic data; see [Roster optimisation](#roster-optimisation)).
+- Live API on Azure, with a [readable roster table](https://hcss-api.blackgrass-e958cac1.westeurope.azurecontainerapps.io/roster-comparison/table).
+- Python · PostgreSQL · FastAPI · statsmodels · CPMpy · Docker · Azure
+
 ## Status
 
 | Component | Status |
@@ -18,6 +25,7 @@ The project runs on a fully synthetic workforce. It is a portfolio project cover
 | Automatic database initialization | Done — tested locally |
 | Personalised roster evaluation | Done (v1) — `evaluator/`, checked in `validation/` |
 | Constraint-based roster optimisation | Done (v1) — CPMpy model in `scheduler/` with labour rules, off requests and a tuned objective; candidate roster compared with the historical roster (see [Roster optimisation](#roster-optimisation)) |
+| Cloud deployment | Done — API on Azure Container Apps (image on GitHub Container Registry), database on Azure Database for PostgreSQL |
 
 
 
@@ -194,9 +202,53 @@ Interactive documentation is then available at `http://127.0.0.1:8000/docs`.
 
 **`/roster-comparison` (version 1).** The endpoint serves a precomputed comparison of the historical roster and the candidate roster of the solver. Sending your own data is not implemented yet: the comparison is computed once by `python -m validation.export_roster_comparison` (solving takes one to two minutes) and saved as `data/roster_comparison.json`. The file records when and with which settings it was computed (solver status and time, threshold, weight, request penalty, machine). After a change in `scheduler/requirements_config.py`, run the script again.
 
-**`/roster-comparison/table`.** The same file, shown as a text table that can be opened directly in a browser (http://localhost:8000/roster-comparison/table). E = early, L = late, N = night, . = off. It shows at a glance what the solver changed: days off stay the same, and only shifts on working days are moved.
+**`/roster-comparison/table`.** The same file, shown as a text table that can be opened directly in a browser: [online](https://hcss-api.blackgrass-e958cac1.westeurope.azurecontainerapps.io/roster-comparison/table), or locally at http://localhost:8000/roster-comparison/table. E = early, L = late, N = night, . = off. It shows at a glance what the solver changed: days off stay the same, and only shifts on working days are moved.
 
 **Planned for version 2.** Users can send their own roster in a request, and get it scored and compared with the historical roster.
+
+## Deployment
+
+The API runs online on Azure: [interactive documentation](https://hcss-api.blackgrass-e958cac1.westeurope.azurecontainerapps.io/docs).
+
+```text
+GitHub repository ──docker build/push──> GitHub Container Registry (ghcr.io)
+                                                  │ image
+                                                  ▼
+                                    Azure Container Apps (FastAPI)
+                                                  │ SSL connection
+                                                  ▼
+                                    Azure Database for PostgreSQL
+```
+
+| Part | Service | Notes |
+|---|---|---|
+| Image | GitHub Container Registry | The same `Dockerfile` as for Docker Compose. The code is already on GitHub, so the public image adds nothing beyond what is in the repository. |
+| API | Azure Container Apps | Scales to zero when idle (`--min-replicas 0`), so the first request after a quiet period can take a few seconds. |
+| Database | Azure Database for PostgreSQL (flexible server) | Same schema and data as the local Docker database. Encrypted connections are required (`require_secure_transport = ON`), and the firewall only allows listed IP addresses and Azure services. |
+
+**Steps.** The database was set up from a laptop, with `psql` and the load script running in Docker containers:
+
+1. Create the database `shift_scheduling` and load `schemas/hcss_schema.sql`.
+2. Load the CSV files with `load_script.py`, using the `DB_*` environment variables pointing at the Azure server.
+3. Build and push the image:
+   ```
+   docker build -t ghcr.io/<github-user>/hcss-api:v1 .
+   docker push ghcr.io/<github-user>/hcss-api:v1
+   ```
+4. Create a Container Apps environment and the app:
+   ```
+   az containerapp env create --name hcss-env --resource-group <resource-group> --location westeurope --logs-destination none
+
+   az containerapp create --name hcss-api --resource-group <resource-group> --environment hcss-env \
+     --image ghcr.io/<github-user>/hcss-api:v1 --target-port 8000 --ingress external \
+     --min-replicas 0 --max-replicas 1 --cpu 0.5 --memory 1.0Gi \
+     --secrets db-password=<password> \
+     --env-vars DB_HOST=<server>.postgres.database.azure.com DB_PORT=5432 DB_NAME=shift_scheduling \
+                DB_USER=<admin-user> DB_PASSWORD=secretref:db-password
+   ```
+   The database password is stored as a Container Apps secret and passed to the API by reference (`secretref:`), so it does not appear as plain text in the app configuration.
+
+**What runs online.** All endpoints of version 1; the endpoints that query the database work only while the database server is running. `/roster-comparison` and `/roster-comparison/table` read the precomputed `data/roster_comparison.json` inside the image, so the solver does not run in the cloud.
 
 ## Modelling choices
 
