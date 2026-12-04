@@ -14,6 +14,7 @@ venv/
 
 # Scripts
 /scheduler/demo_model.py
+/validation/make_social_preview.py
 
 # Tests
 /tests/test_score_all_workers.py

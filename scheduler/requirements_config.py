@@ -148,7 +148,7 @@ requests = [
 # Objective settings
 
 # Used by make_objective (scheduler/model.py) and validation/compare_rosters.py.
-# Values still to be tuned.
+# Checked in a sensitivity analysis (validation/tune_parameters.py): the threshold matters, the weight hardly does.
 # Threshold: maximum acceptable expected number of short nights per worker over the roster,
 # in thousandths of a night (10000 = 10 short nights), same unit as p_table_int.
 objective_threshold_thousandths = 10000
